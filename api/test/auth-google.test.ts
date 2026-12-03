@@ -138,9 +138,23 @@ describe("Google OIDC protocol and linking", () => {
   it.each([
     {email:"owner@gmail.com"},
     {email:"owner@workspace.test",hd:"workspace.test"},
-  ])("automatically links authoritative Google email $email to the existing verified account", async identity => {
+  ])("refuses to auto-link authoritative Google email $email to a verified password account", async identity => {
     const user=await createVerifiedUser(pool,"owner");
     await pool.query("UPDATE app_users SET email=$1 WHERE id=$2",[identity.email,user.id]);
+    claims=identity;
+    const b=await browser(), flow=await b.start();
+    expectGoogleError(await b.request(flow.callback),"link_required");
+    expect(await count("auth_google_identities")).toBe(0);
+    expect(await count("auth_sessions")).toBe(0);
+    expect(await count("app_users")).toBe(2);
+    expect(await new AuthStore(pool).verifyLocalUser(identity.email,"fixture-password")).toMatchObject({id:user.id});
+  });
+  it.each([
+    {email:"owner@gmail.com"},
+    {email:"owner@workspace.test",hd:"workspace.test"},
+  ])("automatically links authoritative Google email $email to an existing verified passwordless account", async identity => {
+    const user=await createVerifiedUser(pool,"owner");
+    await pool.query("UPDATE app_users SET email=$1,password_hash=NULL WHERE id=$2",[identity.email,user.id]);
     claims=identity;
     const b=await browser(), flow=await b.start();
     const response=await b.request(flow.callback);
@@ -152,7 +166,7 @@ describe("Google OIDC protocol and linking", () => {
   });
   it.each(["disabled", "unverified", "already-linked"])("does not automatically claim a %s account", async mode => {
     const user=await createVerifiedUser(pool,"owner");
-    await pool.query("UPDATE app_users SET email='owner@gmail.com' WHERE id=$1",[user.id]);
+    await pool.query("UPDATE app_users SET email='owner@gmail.com',password_hash=NULL WHERE id=$1",[user.id]);
     if (mode === "disabled") await pool.query("UPDATE app_users SET disabled_at=now() WHERE id=$1",[user.id]);
     if (mode === "unverified") await pool.query("UPDATE app_users SET email_verified_at=NULL WHERE id=$1",[user.id]);
     if (mode === "already-linked") await pool.query("INSERT INTO auth_google_identities (issuer,subject,user_id) VALUES ('https://accounts.google.com','another-subject',$1)",[user.id]);
