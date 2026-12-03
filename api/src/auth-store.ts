@@ -155,8 +155,9 @@ export class AuthStore {
           VALUES ($1,$2,$3,clock_timestamp()) ON CONFLICT DO NOTHING RETURNING id`,[userId,username,identity.email]);
         if (!created.rowCount) {
           if (!authoritative) return {status:409 as const};
-          const matching = await client.query("SELECT id FROM app_users WHERE email=$1 FOR UPDATE",[identity.email]);
-          if (!matching.rowCount) return {status:409 as const};
+          const matching = await client.query("SELECT id,password_hash FROM app_users WHERE email=$1 FOR UPDATE",[identity.email]);
+          // A password may have been set by whoever pre-registered this email; require explicit reauthenticated linking.
+          if (!matching.rowCount || matching.rows[0].password_hash !== null) return {status:409 as const};
           userId=matching.rows[0].id;
           const other = await client.query("SELECT subject FROM auth_google_identities WHERE user_id=$1",[userId]);
           if (other.rowCount) return {status:409 as const};
